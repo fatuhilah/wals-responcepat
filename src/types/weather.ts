@@ -43,17 +43,14 @@ export interface WeatherAnalysisFormData {
   alamatPenerima: string;
   hujan: string;
   namaPrakirawan: string;
+  nipPrakirawan: string;
   namaKepalaStasiun: string;
-}
-
-// Output Terstruktur dari Gemini AI (Editable oleh Prakirawan)
-export interface GeminiAnalysisOutput {
-  tekananDanAngin: string;
-  kelembapanUdara: string;
-  gelombangAtmosfer: string;
-  labilitasUdara: string;
-  citraSatelitRadarSataid: string;
-  kesimpulan: string;
+  nipKepalaStasiun: string;
+  // Field tambahan opsional hasil edit langsung di Preview PDF
+  sapaanMengetahui?: string;
+  jabatanKepala?: string;
+  kotaTanggalTtd?: string;
+  jabatanPrakirawan?: string;
 }
 
 export interface UploadedImage {
@@ -63,22 +60,51 @@ export interface UploadedImage {
   file: File;
 }
 
-// 13+ Slot Lampiran Gambar Resmi
-export interface WeatherAttachments {
-  angin3000ft: UploadedImage | null;
-  rh850: UploadedImage | null;
-  rh700: UploadedImage | null;
-  rh500: UploadedImage | null;
-  labilitasKI: UploadedImage | null;
-  labilitasLI: UploadedImage | null;
-  labilitasSI: UploadedImage | null;
-  peringatanDiniList: UploadedImage[];
-  gelombangNcics: UploadedImage | null;
-  gelombangBom: UploadedImage | null;
-  petaHujanHarian: UploadedImage | null;
-  citraSatelit: UploadedImage | null;
-  citraRadar: UploadedImage | null;
-  analisaSataid: UploadedImage | null;
+export type AttachmentCategory = "regional" | "lokal" | "lampiran_only";
+
+export interface AttachmentSubSlot {
+  id: string;
+  label: string;
+  image: UploadedImage | null;
+}
+
+export interface DynamicAttachmentGroup {
+  id: string;
+  checked: boolean;
+  category: AttachmentCategory;
+  indicatorName: string;
+  lampiranTitle: string;
+  aiInstruction?: string;
+  mode: "slots" | "multi";
+  pdfLayout: "stack" | "grid";
+  slots: AttachmentSubSlot[];
+  multiImages: UploadedImage[];
+  analysisText: string;
+  isCustom?: boolean;
+  appendDateToTitle?: boolean;
+  // Kontrol perapian individual di Preview PDF
+  gridCols?: 1 | 2 | 3;
+  imageMaxHeight?: number;
+  pageBreakBefore?: boolean;
+  marginTop?: number;
+}
+
+// Pengaturan tata letak global dokumen di Preview PDF
+export interface PdfLayoutSettings {
+  fontSizePt: number;
+  cellPadding: "compact" | "normal" | "relaxed";
+  leftColWidthPct: number;
+  beritaMaxHeight: number;
+  analisisMarginTop: number;
+  breakBeforeAnalisis: boolean;
+  kesimpulanMarginTop: number;
+  breakBeforeKesimpulan: boolean;
+  ttdMarginTop: number;
+  ttdSignHeight: number;
+  ttdAlign: "center" | "left";
+  ttdLeftIndentPx: number;
+  ttdRightIndentPx: number;
+  breakBeforeTtd: boolean;
 }
 
 // Payload jembatan transfer data antara Menu 1 -> Menu 2

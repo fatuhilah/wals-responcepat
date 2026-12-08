@@ -1,10 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, Type, Schema } from "@google/genai";
+
+export const maxDuration = 60;
 
 interface IncomingImagePayload {
   label: string;
   mimeType: string;
   base64Data: string;
+}
+
+interface IncomingGroupPayload {
+  id: string;
+  category: "regional" | "lokal";
+  indicatorName: string;
+  lampiranTitle: string;
+  aiInstruction?: string;
+  images: IncomingImagePayload[];
 }
 
 export async function POST(req: NextRequest) {
@@ -14,14 +25,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "GEMINI_API_KEY belum dipasang di .env.local. Silakan tambahkan terlebih dahulu.",
+            "GEMINI_API_KEY belum dipasang di Environment Variables (.env.local / Vercel).",
         },
         { status: 500 },
       );
     }
 
     const body = await req.json();
-    const { formData, images } = body as {
+    const { formData, groups } = body as {
       formData: {
         kejadian: string;
         lokasi: string;
@@ -30,24 +41,46 @@ export async function POST(req: NextRequest) {
         diseminasi: string;
         hujan: string;
       };
-      images: IncomingImagePayload[];
+      groups: IncomingGroupPayload[];
     };
+
+    if (!groups || groups.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Tidak ada lampiran aktif (kategori Analisis Regional / Lokal) yang memiliki gambar untuk dianalisis.",
+        },
+        { status: 400 },
+      );
+    }
 
     const ai = new GoogleGenAI({ apiKey });
 
+    const daftarIndikatorPrompt = groups
+      .map(
+        (g, idx) =>
+          `${idx + 1}. [${
+            g.category === "regional" ? "Analisis Regional" : "Analisis Lokal"
+          }] ${g.indicatorName}: ${
+            g.aiInstruction ||
+            `Analisis parameter meteorologi dari peta/citra "${g.lampiranTitle}" secara akurat dikaitkan dengan pembentukan awan hujan/konvektif di wilayah kajian.`
+          }`,
+      )
+      .join("\n");
+
     const systemPrompt = `Anda adalah Prakirawan Senior (Forecaster) BMKG di Stasiun Meteorologi Kelas II APT Pranoto Samarinda.
-Tugas Anda adalah menyusun narasi "Analisis Meteorologi" dan "Kesimpulan" dalam Bahasa Indonesia baku standar laporan resmi analisis cuaca ekstrem BMKG berdasarkan data kejadian dan lampiran peta/citra yang diberikan.
+Tugas Anda adalah menyusun narasi "Analisis Meteorologi" untuk setiap indikator yang diaktifkan user serta "Kesimpulan" dalam Bahasa Indonesia baku standar laporan resmi analisis cuaca ekstrem BMKG.
 
 ATURAN PENULISAN KETAT:
 1. Fokus wilayah analisis utama adalah ${formData.lokasi || "Kota Samarinda"} dan wilayah regional Pulau Kalimantan / Kalimantan Timur / Selat Makassar.
 2. Gunakan tanggal kejadian secara konsisten: "${formData.hariTanggal || "sesuai tanggal pada peta"}" (perhatikan konversi jam UTC pada peta ke WITA = UTC + 8 jam bila relevan). JANGAN menulis tanggal kejadian lain yang tidak sesuai.
-3. Baca angka/warna/kontur dari masing-masing gambar secara cermat:
-   - Tekanan Udara dan Pola Angin: Identifikasi adanya pusat tekanan rendah / sirkulasi siklonik / daerah pertemuan angin (konvergensi) / belokan angin (shearline) di sekitar Kalimantan Timur & Selat Makassar beserta dampaknya pada pertumbuhan awan konvektif.
-   - Kelembapan Udara berbagai Lapisan: Sebutkan tanggal & jam validasi (UTC) dari peta RH serta rentang persentase kelembapan udara (%) di wilayah Kalimantan Timur/Samarinda pada lapisan 850 mb, 700 mb, dan 500 mb.
-   - Gelombang Atmosfer: Analisis aktivitas MJO (sebutkan kuadran/fase dari diagram RMM BOM jika terlihat) serta aktivitas gelombang ekuator (Kelvin, Rossby Ekuatorial, Low Frequency, atau anomali OLR negatif dari peta NCICS) di wilayah Indonesia/Kalimantan.
-   - Labilitas Udara: Sebutkan rentang angka K-Index (KI), Lifted Index (LI), dan Showalter Index (SI) di wilayah Kalimantan Timur/Samarinda beserta kategori konvektif/labilitasnya (misal konvektif sedang/kuat, labil sedang/kuat, potensi shower/thunderstorm).
-   - Citra Satelit, SATAID, dan Radar: Gabungkan dalam 1-2 paragraf komprehensif berisi: (a) Analisis Citra Satelit Himawari (suhu puncak awan Cumulonimbus dalam °C dan rentang waktu WITA), (b) Analisis time-series SATAID (penurunan suhu puncak awan mencapai berapa °C yang mengindikasikan awan menjulang tinggi), dan (c) Citra Radar Cuaca Balikpapan (nilai reflektivitas maksimum dalam dBz di sekitar ${formData.lokasi || "Kota Samarinda"} beserta indikasi hujan sedang-lebat disertai kilat/petir dan angin kencang). Jika salah satu dari ketiga citra tersebut tidak diunggah, analisis hanya citra yang tersedia tanpa mengarang data.
-   - Kesimpulan: Rangkum benang merah faktor skala regional (pola angin, kelembapan udara, gelombang atmosfer) dan skala lokal (labilitas udara, satelit, radar) yang memicu kejadian ${formData.kejadian || "cuaca ekstrem"} di ${formData.lokasi || "Kota Samarinda"} pada ${formData.hariTanggal || "hari kejadian"}.`;
+3. Hanya analisis indikator yang dikirimkan berikut ini berdasarkan angka, kontur, warna legenda, dan pola visual pada gambar masing-masing (jangan mengarang data untuk citra yang tidak dilampirkan):
+${daftarIndikatorPrompt}
+4. Gunakan bahasa baku formal, ringkas, padat, dan jelas. Hindari kata-kata berlebihan, hiperbola, atau opini pribadi. Gunakan istilah meteorologi yang tepat dan baku. Serta jangan sampai ketahuan bahwa analisis ini dihasilkan oleh AI. Gunakan istilah "analisis meteorologi" dan "narasi resmi" secara konsisten.
+5. Fokuskan analisis pada hubungan antara indikator yang dianalisis dengan pembentukan awan hujan/konvektif di wilayah kajian. Jangan menulis analisis yang tidak relevan dengan kejadian cuaca ekstrem.
+6. Fokus pada data yang ada di gambar, jangan menulis analisis yang tidak relevan dengan data yang ada. Jangan mengarang atau mengada-ada yang ada di gambar, harus selalu relevan dan sesuai data yang ada di gambar.
+7. Apabila gambar yang diunggah user tidak relvan dengan judulnya, tuliskan bahwa "Gambar tidak relevan dengan judul lampiran, sehingga analisis tidak dapat dilakukan." dan lanjutkan ke indikator berikutnya.
+7. Kesimpulan: Rangkum benang merah dari seluruh indikator aktif yang dianalisis di atas (baik skala regional maupun skala lokal) sebagai pemicu kejadian ${formData.kejadian || "cuaca ekstrem"} di ${formData.lokasi || "Kota Samarinda"} pada ${formData.hariTanggal || "hari kejadian"}.`;
 
     const contextText = `DATA KEJADIAN:
 - Kejadian: ${formData.kejadian || "-"}
@@ -62,17 +95,42 @@ ${formData.diseminasi || "-"}`;
       { text: string } | { inlineData: { mimeType: string; data: string } }
     > = [{ text: systemPrompt }, { text: contextText }];
 
-    for (const img of images || []) {
-      if (img.base64Data) {
-        contents.push({ text: `[LAMPIRAN GAMBAR: ${img.label}]` });
-        contents.push({
-          inlineData: {
-            mimeType: img.mimeType || "image/jpeg",
-            data: img.base64Data,
-          },
-        });
+    const schemaProperties: Record<string, Schema> = {};
+    const requiredFields: string[] = [];
+
+    groups.forEach((group, idx) => {
+      const fieldKey = `group_${idx}`;
+      schemaProperties[fieldKey] = {
+        type: Type.STRING,
+        description: `Narasi analisis meteorologi resmi untuk indikator "${group.indicatorName}" (${
+          group.category === "regional" ? "Analisis Regional" : "Analisis Lokal"
+        }).`,
+      };
+      requiredFields.push(fieldKey);
+
+      contents.push({
+        text: `\n=== INDIKATOR: ${group.indicatorName} (${group.lampiranTitle}) ===`,
+      });
+
+      for (const img of group.images || []) {
+        if (img.base64Data) {
+          contents.push({ text: `[GAMBAR: ${img.label}]` });
+          contents.push({
+            inlineData: {
+              mimeType: img.mimeType || "image/jpeg",
+              data: img.base64Data,
+            },
+          });
+        }
       }
-    }
+    });
+
+    schemaProperties["kesimpulan"] = {
+      type: Type.STRING,
+      description:
+        "Paragraf kesimpulan komprehensif berdasarkan seluruh indikator aktif sesuai tanggal dan lokasi kejadian.",
+    };
+    requiredFields.push("kesimpulan");
 
     const response = await ai.models.generateContent({
       model: "gemini-3.6-flash",
@@ -82,46 +140,8 @@ ${formData.diseminasi || "-"}`;
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
-          properties: {
-            tekananDanAngin: {
-              type: Type.STRING,
-              description:
-                "Narasi analisis Tekanan Udara dan Pola Angin (streamline 3000 ft / 925 hPa).",
-            },
-            kelembapanUdara: {
-              type: Type.STRING,
-              description:
-                "Narasi analisis Kelembapan Udara lapisan 850 mb, 700 mb, dan 500 mb.",
-            },
-            gelombangAtmosfer: {
-              type: Type.STRING,
-              description:
-                "Narasi analisis Gelombang Atmosfer (MJO BOM dan OLR/Equatorial Waves NCICS).",
-            },
-            labilitasUdara: {
-              type: Type.STRING,
-              description:
-                "Narasi analisis Indeks Labilitas Udara (K-Index, L-Index, dan S-Index).",
-            },
-            citraSatelitRadarSataid: {
-              type: Type.STRING,
-              description:
-                "Narasi analisis gabungan Citra Satelit Himawari, Grafik Time-Series SATAID, dan Citra Radar Cuaca.",
-            },
-            kesimpulan: {
-              type: Type.STRING,
-              description:
-                "Paragraf kesimpulan komprehensif sesuai tanggal dan lokasi kejadian.",
-            },
-          },
-          required: [
-            "tekananDanAngin",
-            "kelembapanUdara",
-            "gelombangAtmosfer",
-            "labilitasUdara",
-            "citraSatelitRadarSataid",
-            "kesimpulan",
-          ],
+          properties: schemaProperties,
+          required: requiredFields,
         },
       },
     });
@@ -134,10 +154,19 @@ ${formData.diseminasi || "-"}`;
       );
     }
 
-    const parsed = JSON.parse(rawText);
-    return NextResponse.json({ analysis: parsed });
+    const parsed = JSON.parse(rawText) as Record<string, string>;
+    const groupAnalyses: Record<string, string> = {};
+
+    groups.forEach((group, idx) => {
+      groupAnalyses[group.id] = parsed[`group_${idx}`] || "";
+    });
+
+    return NextResponse.json({
+      groupAnalyses,
+      kesimpulan: parsed.kesimpulan || "",
+    });
   } catch (err: unknown) {
-    console.error("Gemini Analyze Error:", err);
+    console.error("Gemini Dynamic Analyze Error:", err);
     const message =
       err instanceof Error
         ? err.message

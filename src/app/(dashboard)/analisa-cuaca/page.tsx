@@ -15,24 +15,38 @@ import {
   AlertCircle,
   ChevronRight,
   ChevronLeft,
+  Pencil,
+  Eye,
+  ArrowUp,
+  ArrowDown,
+  Plus,
+  Trash2,
+  Newspaper,
+  LayoutGrid,
+  Rows3,
+  SlidersHorizontal,
 } from "lucide-react";
 import { QUICK_LINKS_DATA } from "@/config/station";
 import {
-  GeminiAnalysisOutput,
+  AttachmentCategory,
+  DynamicAttachmentGroup,
+  PdfLayoutSettings,
   SharedIncidentPayload,
   UploadedImage,
   WeatherAnalysisFormData,
-  WeatherAttachments,
 } from "@/types/weather";
 import { SingleImageSlot, MultiImageSlot } from "@/components/ImageUploadSlot";
-import PdfReportView from "@/components/PdfReportView";
+import PdfReportView, {
+  getGroupUploadedImages,
+} from "@/components/PdfReportView";
 import { compressImageForAi } from "@/lib/imageCompressor";
 
-const FORM_STORAGE_KEY = "bmkg_analisa_form_v1";
-const ANALYSIS_STORAGE_KEY = "bmkg_analisa_ai_output_v1";
+const FORM_STORAGE_KEY = "bmkg_analisa_form_v2";
+const GROUPS_META_STORAGE_KEY = "bmkg_analisa_groups_meta_v2";
+const KESIMPULAN_STORAGE_KEY = "bmkg_analisa_kesimpulan_v2";
+const LAYOUT_STORAGE_KEY = "bmkg_analisa_pdf_layout_v1";
 const SHARED_INCIDENT_KEY = "bmkg_shared_incident_v1";
 
-// Nama Kepala Stasiun, Nama Prakirawan, dan Alamat Penerima dibiarkan kosong saat awal
 const getInitialForm = (): WeatherAnalysisFormData => ({
   judulKejadian: "HUJAN LEBAT",
   lokasi: "Kota Samarinda",
@@ -43,46 +57,260 @@ const getInitialForm = (): WeatherAnalysisFormData => ({
   alamatPenerima: "",
   hujan: "",
   namaPrakirawan: "",
+  nipPrakirawan: "",
   namaKepalaStasiun: "",
+  nipKepalaStasiun: "",
 });
 
-const getInitialAnalysis = (): GeminiAnalysisOutput => ({
-  tekananDanAngin: "",
-  kelembapanUdara: "",
-  gelombangAtmosfer: "",
-  labilitasUdara: "",
-  citraSatelitRadarSataid: "",
-  kesimpulan: "",
+const getInitialPdfLayout = (): PdfLayoutSettings => ({
+  fontSizePt: 10.5,
+  cellPadding: "normal",
+  leftColWidthPct: 32,
+  beritaMaxHeight: 175,
+  analisisMarginTop: 0,
+  breakBeforeAnalisis: false,
+  kesimpulanMarginTop: 0,
+  breakBeforeKesimpulan: false,
+  ttdMarginTop: 24,
+  ttdSignHeight: 80,
+  ttdAlign: "center",
+  ttdLeftIndentPx: 48,
+  ttdRightIndentPx: 64,
+  breakBeforeTtd: false,
 });
 
-const getInitialAttachments = (): WeatherAttachments => ({
-  angin3000ft: null,
-  rh850: null,
-  rh700: null,
-  rh500: null,
-  labilitasKI: null,
-  labilitasLI: null,
-  labilitasSI: null,
-  peringatanDiniList: [],
-  gelombangNcics: null,
-  gelombangBom: null,
-  petaHujanHarian: null,
-  citraSatelit: null,
-  citraRadar: null,
-  analisaSataid: null,
-});
+const getDefaultAttachmentGroups = (): DynamicAttachmentGroup[] => [
+  {
+    id: "grp_angin",
+    checked: true,
+    category: "regional",
+    indicatorName: "Tekanan Udara dan Pola Angin",
+    lampiranTitle: "Peta Analisis Angin lapisan 3000 ft",
+    aiInstruction:
+      "Identifikasi adanya pusat tekanan rendah / sirkulasi siklonik / daerah pertemuan angin (konvergensi) / belokan angin (shearline) di sekitar Kalimantan Timur & Selat Makassar beserta dampaknya pada pertumbuhan awan konvektif.",
+    mode: "slots",
+    pdfLayout: "grid",
+    gridCols: 1,
+    imageMaxHeight: 340,
+    slots: [
+      {
+        id: "slot_angin_3000",
+        label: "Peta Streamline Angin (3000 ft / 925 hPa)",
+        image: null,
+      },
+    ],
+    multiImages: [],
+    analysisText: "",
+  },
+  {
+    id: "grp_rh",
+    checked: true,
+    category: "regional",
+    indicatorName: "Kelembapan Udara berbagai Lapisan",
+    lampiranTitle:
+      "Kelembapan Udara Berbagai Lapisan (850 mb, 700 mb, dan 500 mb)",
+    aiInstruction:
+      "Sebutkan tanggal & jam validasi (UTC) dari peta RH serta rentang persentase kelembapan udara (%) di wilayah Kalimantan Timur/Samarinda pada lapisan 850 mb, 700 mb, dan 500 mb.",
+    mode: "slots",
+    pdfLayout: "stack",
+    gridCols: 1,
+    imageMaxHeight: 255,
+    slots: [
+      { id: "slot_rh_850", label: "RH Lapisan 850 mb", image: null },
+      { id: "slot_rh_700", label: "RH Lapisan 700 mb", image: null },
+      { id: "slot_rh_500", label: "RH Lapisan 500 mb", image: null },
+    ],
+    multiImages: [],
+    analysisText: "",
+  },
+  {
+    id: "grp_labilitas",
+    checked: true,
+    category: "lokal",
+    indicatorName: "Labilitas Udara",
+    lampiranTitle: "Indeks Labilitas Udara (K-Indeks, L-Indeks, dan S-Indeks)",
+    aiInstruction:
+      "Sebutkan rentang angka K-Index (KI), Lifted Index (LI), dan Showalter Index (SI) di wilayah Kalimantan Timur/Samarinda beserta kategori konvektif/labilitasnya.",
+    mode: "slots",
+    pdfLayout: "stack",
+    gridCols: 1,
+    imageMaxHeight: 255,
+    slots: [
+      { id: "slot_ki", label: "K-Index (KI)", image: null },
+      { id: "slot_li", label: "Lifted Index (LI)", image: null },
+      { id: "slot_si", label: "Showalter Index (SI)", image: null },
+    ],
+    multiImages: [],
+    analysisText: "",
+  },
+  {
+    id: "grp_peringatan_dini",
+    checked: true,
+    category: "lampiran_only",
+    indicatorName: "Peringatan Dini Cuaca Ekstrem",
+    lampiranTitle:
+      "Peringatan Dini dari Stasiun Meteorologi SAMS Sepinggan Balikpapan",
+    mode: "multi",
+    pdfLayout: "grid",
+    gridCols: 3,
+    imageMaxHeight: 280,
+    slots: [],
+    multiImages: [],
+    analysisText: "",
+  },
+  {
+    id: "grp_gelombang",
+    checked: true,
+    category: "regional",
+    indicatorName: "Gelombang Atmosfer",
+    lampiranTitle: "Gelombang Atmosfer (NCICS & MJO BOM)",
+    aiInstruction:
+      "Analisis aktivitas MJO (kuadran/fase dari diagram RMM BOM) serta aktivitas gelombang ekuator (Kelvin, Rossby Ekuatorial, Low Frequency, atau anomali OLR negatif dari peta NCICS) di wilayah Indonesia/Kalimantan.",
+    mode: "slots",
+    pdfLayout: "grid",
+    gridCols: 2,
+    imageMaxHeight: 285,
+    slots: [
+      {
+        id: "slot_ncics",
+        label: "Peta OLR / Gelombang Ekuator NCICS",
+        image: null,
+      },
+      { id: "slot_bom", label: "Diagram Fase MJO (BOM)", image: null },
+    ],
+    multiImages: [],
+    analysisText: "",
+  },
+  {
+    id: "grp_hujan_harian",
+    checked: true,
+    category: "lampiran_only",
+    indicatorName: "Sebaran Curah Hujan Harian",
+    lampiranTitle: "Peta Sebaran Curah Hujan Kalimantan Timur",
+    appendDateToTitle: true,
+    mode: "slots",
+    pdfLayout: "grid",
+    gridCols: 1,
+    imageMaxHeight: 340,
+    slots: [
+      {
+        id: "slot_peta_hujan",
+        label: "Peta Sebaran Curah Hujan Harian",
+        image: null,
+      },
+    ],
+    multiImages: [],
+    analysisText: "",
+  },
+  {
+    id: "grp_penginderaan_jauh",
+    checked: true,
+    category: "lokal",
+    indicatorName: "Citra Satelit dan Radar Cuaca",
+    lampiranTitle: "Citra Satelit, Radar Cuaca Balikpapan, dan Analisis SATAID",
+    appendDateToTitle: true,
+    aiInstruction:
+      "Gabungkan analisis Citra Satelit Himawari (suhu puncak awan Cumulonimbus dalam °C dan rentang waktu WITA), grafik time-series SATAID (penurunan suhu puncak awan), dan Citra Radar Cuaca Balikpapan (nilai reflektivitas dBz di sekitar lokasi kejadian). Analisis hanya citra yang diunggah tanpa mengarang data.",
+    mode: "slots",
+    pdfLayout: "grid",
+    gridCols: 2,
+    imageMaxHeight: 275,
+    slots: [
+      {
+        id: "slot_satelit",
+        label: "Citra Satelit Cuaca (Himawari)",
+        image: null,
+      },
+      { id: "slot_radar", label: "Citra Radar Cuaca", image: null },
+      {
+        id: "slot_sataid",
+        label: "Analisa Time-Series SATAID",
+        image: null,
+      },
+    ],
+    multiImages: [],
+    analysisText: "",
+  },
+];
+
+const CUSTOM_PRESETS: Array<{
+  label: string;
+  category: AttachmentCategory;
+  indicatorName: string;
+  lampiranTitle: string;
+  aiInstruction?: string;
+}> = [
+  {
+    label: "+ Suhu Muka Laut (SST)",
+    category: "regional",
+    indicatorName: "Suhu Muka Laut (SST) dan Anomalinya",
+    lampiranTitle:
+      "Peta Suhu Muka Laut (SST) dan Anomali SST Perairan Indonesia",
+    aiInstruction:
+      "Analisis nilai Suhu Muka Laut (°C) dan anomali positif SST di sekitar Selat Makassar / perairan Kalimantan Timur yang menyuplai uap air dan meningkatkan potensi penguapan.",
+  },
+  {
+    label: "+ Indeks CAPE / Konvektif",
+    category: "lokal",
+    indicatorName: "Energi Potensial Konvektif (CAPE)",
+    lampiranTitle: "Peta Indeks CAPE (Convective Available Potential Energy)",
+    aiInstruction:
+      "Analisis nilai CAPE (J/kg) di wilayah Kalimantan Timur / Samarinda untuk melihat besarnya energi potensial pemicu arus naik (updraft) awan Cumulonimbus.",
+  },
+  {
+    label: "+ Divergensi / Vortisitas",
+    category: "regional",
+    indicatorName: "Divergensi dan Vortisitas Atmosfer",
+    lampiranTitle: "Peta Analisis Divergensi / Vortisitas Udara",
+    aiInstruction:
+      "Analisis pola konvergensi lapisan bawah / divergensi lapisan atas atau vortisitas yang memperkuat pengangkatan massa udara di Kalimantan Timur.",
+  },
+  {
+    label: "+ Dokumentasi / Lampiran Saja",
+    category: "lampiran_only",
+    indicatorName: "Dokumentasi Tambahan",
+    lampiranTitle: "Dokumentasi Dampak / Data Pendukung Hidrometeorologi",
+  },
+];
+
+const CATEGORY_BADGE: Record<
+  AttachmentCategory,
+  { label: string; colorClass: string }
+> = {
+  regional: {
+    label: "Analisis Regional (AI)",
+    colorClass: "bg-blue-100/90 text-blue-800 border-blue-200",
+  },
+  lokal: {
+    label: "Analisis Lokal (AI)",
+    colorClass: "bg-amber-100/90 text-amber-800 border-amber-200",
+  },
+  lampiran_only: {
+    label: "Hanya Lampiran (Tanpa AI)",
+    colorClass: "bg-stone-200/80 text-stone-700 border-stone-300",
+  },
+};
 
 export default function AnalisaCuacaPage() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [form, setForm] = useState<WeatherAnalysisFormData>(getInitialForm);
-  const [analysis, setAnalysis] =
-    useState<GeminiAnalysisOutput>(getInitialAnalysis);
-  const [attachments, setAttachments] = useState<WeatherAttachments>(
-    getInitialAttachments,
-  );
+  const [beritaImages, setBeritaImages] = useState<UploadedImage[]>([]);
+  const [attachmentGroups, setAttachmentGroups] = useState<
+    DynamicAttachmentGroup[]
+  >(getDefaultAttachmentGroups);
+  const [kesimpulan, setKesimpulan] = useState<string>("");
+  const [pdfLayout, setPdfLayout] =
+    useState<PdfLayoutSettings>(getInitialPdfLayout);
   const [hydrated, setHydrated] = useState(false);
 
-  // Status AI & Notifikasi Custom
+  const [isInlineEditable, setIsInlineEditable] = useState(true);
+
+  const [showAddGroupModal, setShowAddGroupModal] = useState(false);
+  const [newGroupCategory, setNewGroupCategory] =
+    useState<AttachmentCategory>("regional");
+  const [newGroupIndicator, setNewGroupIndicator] = useState("");
+  const [newGroupLampiranTitle, setNewGroupLampiranTitle] = useState("");
+
   const [analyzing, setAnalyzing] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
@@ -90,10 +318,9 @@ export default function AnalisaCuacaPage() {
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    setTimeout(() => setToastMessage(null), 3200);
   };
 
-  // Load draft + cek apakah ada kiriman data dari Menu 1 (Respon Cepat)
   useEffect(() => {
     let baseForm = getInitialForm();
     try {
@@ -102,9 +329,30 @@ export default function AnalisaCuacaPage() {
         baseForm = { ...baseForm, ...JSON.parse(savedForm) };
       }
 
-      const savedAnalysis = localStorage.getItem(ANALYSIS_STORAGE_KEY);
-      if (savedAnalysis) {
-        setAnalysis({ ...getInitialAnalysis(), ...JSON.parse(savedAnalysis) });
+      const savedKesimpulan = localStorage.getItem(KESIMPULAN_STORAGE_KEY);
+      if (savedKesimpulan) {
+        setKesimpulan(savedKesimpulan);
+      }
+
+      const savedLayout = localStorage.getItem(LAYOUT_STORAGE_KEY);
+      if (savedLayout) {
+        setPdfLayout({ ...getInitialPdfLayout(), ...JSON.parse(savedLayout) });
+      }
+
+      const savedGroupsMeta = localStorage.getItem(GROUPS_META_STORAGE_KEY);
+      if (savedGroupsMeta) {
+        const parsedMeta = JSON.parse(
+          savedGroupsMeta,
+        ) as DynamicAttachmentGroup[];
+        if (Array.isArray(parsedMeta) && parsedMeta.length > 0) {
+          setAttachmentGroups(
+            parsedMeta.map((g) => ({
+              ...g,
+              slots: (g.slots || []).map((s) => ({ ...s, image: null })),
+              multiImages: [],
+            })),
+          );
+        }
       }
 
       const sharedRaw = localStorage.getItem(SHARED_INCIDENT_KEY);
@@ -130,16 +378,41 @@ export default function AnalisaCuacaPage() {
     setHydrated(true);
   }, []);
 
-  // Auto-save teks form & teks analisis
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(form));
+    try {
+      localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(form));
+    } catch {}
   }, [form, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem(ANALYSIS_STORAGE_KEY, JSON.stringify(analysis));
-  }, [analysis, hydrated]);
+    try {
+      localStorage.setItem(KESIMPULAN_STORAGE_KEY, kesimpulan);
+    } catch {}
+  }, [kesimpulan, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(pdfLayout));
+    } catch {}
+  }, [pdfLayout, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const strippedMeta = attachmentGroups.map((g) => ({
+        ...g,
+        slots: g.slots.map((s) => ({ id: s.id, label: s.label, image: null })),
+        multiImages: [],
+      }));
+      localStorage.setItem(
+        GROUPS_META_STORAGE_KEY,
+        JSON.stringify(strippedMeta),
+      );
+    } catch {}
+  }, [attachmentGroups, hydrated]);
 
   const updateForm = <K extends keyof WeatherAnalysisFormData>(
     key: K,
@@ -148,41 +421,161 @@ export default function AnalisaCuacaPage() {
     setForm((prev) => ({ ...prev, [key]: val }));
   };
 
-  const updateAnalysis = <K extends keyof GeminiAnalysisOutput>(
+  const updatePdfLayout = <K extends keyof PdfLayoutSettings>(
     key: K,
-    val: GeminiAnalysisOutput[K],
+    val: PdfLayoutSettings[K],
   ) => {
-    setAnalysis((prev) => ({ ...prev, [key]: val }));
+    setPdfLayout((prev) => ({ ...prev, [key]: val }));
   };
 
-  const updateSingleAttachment = <
-    K extends Exclude<keyof WeatherAttachments, "peringatanDiniList">,
-  >(
+  const toggleGroupChecked = (groupId: string) => {
+    setAttachmentGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, checked: !g.checked } : g)),
+    );
+  };
+
+  const moveGroupOrderByIndex = (index: number, direction: -1 | 1) => {
+    setAttachmentGroups((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const moveGroupOrderById = (groupId: string, direction: -1 | 1) => {
+    setAttachmentGroups((prev) => {
+      const idx = prev.findIndex((g) => g.id === groupId);
+      if (idx === -1) return prev;
+      const target = idx + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const updateGroupField = <K extends keyof DynamicAttachmentGroup>(
+    groupId: string,
     key: K,
+    value: DynamicAttachmentGroup[K],
+  ) => {
+    setAttachmentGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, [key]: value } : g)),
+    );
+  };
+
+  const updateSlotImage = (
+    groupId: string,
+    slotId: string,
     img: UploadedImage | null,
   ) => {
-    setAttachments((prev) => ({ ...prev, [key]: img }));
+    setAttachmentGroups((prev) =>
+      prev.map((g) =>
+        g.id === groupId
+          ? {
+              ...g,
+              slots: g.slots.map((s) =>
+                s.id === slotId ? { ...s, image: img } : s,
+              ),
+            }
+          : g,
+      ),
+    );
   };
 
-  // Hitung total gambar yang sudah diunggah
-  const uploadedCount =
-    [
-      attachments.angin3000ft,
-      attachments.rh850,
-      attachments.rh700,
-      attachments.rh500,
-      attachments.labilitasKI,
-      attachments.labilitasLI,
-      attachments.labilitasSI,
-      attachments.gelombangNcics,
-      attachments.gelombangBom,
-      attachments.petaHujanHarian,
-      attachments.citraSatelit,
-      attachments.citraRadar,
-      attachments.analisaSataid,
-    ].filter(Boolean).length + attachments.peringatanDiniList.length;
+  const removeCustomGroup = (groupId: string) => {
+    setAttachmentGroups((prev) => prev.filter((g) => g.id !== groupId));
+    showToast("Lampiran tambahan dihapus.");
+  };
 
-  // Template opsional (tetap kosong di awal sampai diklik user)
+  const addNewAttachmentGroup = (preset?: (typeof CUSTOM_PRESETS)[number]) => {
+    const category = preset ? preset.category : newGroupCategory;
+    const indicatorName = (
+      preset ? preset.indicatorName : newGroupIndicator
+    ).trim();
+    const lampiranTitle = (
+      preset ? preset.lampiranTitle : newGroupLampiranTitle
+    ).trim();
+
+    if (!lampiranTitle) {
+      showToast("Judul lampiran wajib diisi.");
+      return;
+    }
+
+    const newGroup: DynamicAttachmentGroup = {
+      id: `grp_custom_${Date.now()}`,
+      checked: true,
+      category,
+      indicatorName: indicatorName || lampiranTitle,
+      lampiranTitle,
+      aiInstruction: preset?.aiInstruction,
+      mode: "multi",
+      pdfLayout: "grid",
+      gridCols: 2,
+      imageMaxHeight: 300,
+      slots: [],
+      multiImages: [],
+      analysisText: "",
+      isCustom: true,
+    };
+
+    setAttachmentGroups((prev) => [...prev, newGroup]);
+    setNewGroupIndicator("");
+    setNewGroupLampiranTitle("");
+    setShowAddGroupModal(false);
+    showToast(`"${lampiranTitle}" berhasil ditambahkan ke daftar lampiran!`);
+  };
+
+  const handleResetPdfLayoutOnly = () => {
+    setPdfLayout(getInitialPdfLayout());
+    setAttachmentGroups((prev) =>
+      prev.map((g) => ({
+        ...g,
+        pageBreakBefore: false,
+        marginTop: 0,
+        imageMaxHeight: undefined,
+      })),
+    );
+    showToast("Tata letak & ukuran halaman PDF dikembalikan ke standar.");
+  };
+
+  const handlePrintPdf = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    const wasEditable = isInlineEditable;
+    if (wasEditable) {
+      setIsInlineEditable(false);
+    }
+    setTimeout(() => {
+      window.print();
+      if (wasEditable) {
+        setIsInlineEditable(true);
+      }
+    }, 80);
+  };
+
+  const checkedGroups = attachmentGroups.filter((g) => g.checked);
+  const activeAnalysisGroups = checkedGroups.filter(
+    (g) => g.category === "regional" || g.category === "lokal",
+  );
+  const totalUploadedImages = attachmentGroups.reduce(
+    (acc, g) => acc + (g.checked ? getGroupUploadedImages(g).length : 0),
+    0,
+  );
+
+  const checkedNumberMap: Record<string, number> = {};
+  let runningNo = 1;
+  attachmentGroups.forEach((g) => {
+    if (g.checked) {
+      checkedNumberMap[g.id] = runningNo++;
+    }
+  });
+
   const applyDiseminasiTemplate = () => {
     const tgl = form.hariTanggal.split(",").pop()?.trim() || "...";
     updateForm(
@@ -200,87 +593,56 @@ export default function AnalisaCuacaPage() {
     showToast("Template Alamat Penerima diterapkan.");
   };
 
-  // Jalankan Analisis AI Gemini Multimodal
   const handleRunGeminiAnalysis = async () => {
     setAiError(null);
+
+    const groupsReadyForAi = activeAnalysisGroups.filter(
+      (g) => getGroupUploadedImages(g).length > 0,
+    );
+
+    if (groupsReadyForAi.length === 0) {
+      setAiError(
+        "Unggah minimal 1 gambar pada lampiran yang dicentang (kategori Analisis Regional atau Analisis Lokal) sebelum menjalankan Gemini AI.",
+      );
+      return;
+    }
+
     setAnalyzing(true);
 
     try {
-      const labeledSlots: Array<{ label: string; img: UploadedImage | null }> =
-        [
-          {
-            label: "Lampiran 1 - Peta Analisis Angin 3000 ft / 925 hPa",
-            img: attachments.angin3000ft,
-          },
-          {
-            label: "Lampiran 2a - Relative Humidity (RH) 850 hPa",
-            img: attachments.rh850,
-          },
-          {
-            label: "Lampiran 2b - Relative Humidity (RH) 700 hPa",
-            img: attachments.rh700,
-          },
-          {
-            label: "Lampiran 2c - Relative Humidity (RH) 500 hPa",
-            img: attachments.rh500,
-          },
-          {
-            label: "Lampiran 3a - K-Index (KI)",
-            img: attachments.labilitasKI,
-          },
-          {
-            label: "Lampiran 3b - Lifted Index (LI)",
-            img: attachments.labilitasLI,
-          },
-          {
-            label: "Lampiran 3c - Showalter Index (SI)",
-            img: attachments.labilitasSI,
-          },
-          {
-            label: "Lampiran 5a - Gelombang Atmosfer OLR NCICS",
-            img: attachments.gelombangNcics,
-          },
-          {
-            label: "Lampiran 5b - Diagram Fase MJO BOM",
-            img: attachments.gelombangBom,
-          },
-          {
-            label: "Lampiran 6 - Peta Sebaran Curah Hujan Harian",
-            img: attachments.petaHujanHarian,
-          },
-          {
-            label: "Lampiran 7a - Citra Satelit Himawari",
-            img: attachments.citraSatelit,
-          },
-          {
-            label: "Lampiran 7b - Citra Radar Cuaca Balikpapan",
-            img: attachments.citraRadar,
-          },
-          {
-            label: "Lampiran 7c - Grafik Time-Series Analisis SATAID",
-            img: attachments.analisaSataid,
-          },
-        ];
+      const groupsPayload = await Promise.all(
+        groupsReadyForAi.map(async (grp) => {
+          const rawImages: Array<{ label: string; dataUrl: string }> =
+            grp.mode === "slots"
+              ? grp.slots
+                  .filter((s) => s.image !== null)
+                  .map((s) => ({
+                    label: `${grp.lampiranTitle} - ${s.label}`,
+                    dataUrl: s.image!.originalDataUrl,
+                  }))
+              : grp.multiImages.map((img, i) => ({
+                  label: `${grp.lampiranTitle} #${i + 1}`,
+                  dataUrl: img.originalDataUrl,
+                }));
 
-      // Tambahkan gambar peringatan dini (maksimal 2 sampel pertama untuk konteks waktu rilis AI)
-      attachments.peringatanDiniList.slice(0, 2).forEach((pdImg, idx) => {
-        labeledSlots.push({
-          label: `Lampiran 4 - Infografis Peringatan Dini #${idx + 1}`,
-          img: pdImg,
-        });
-      });
-
-      const activeImages = labeledSlots.filter((item) => item.img !== null);
-
-      const compressedPayload = await Promise.all(
-        activeImages.map(async (item) => {
-          const compressed = await compressImageForAi(
-            item.img!.originalDataUrl,
+          const compressedImages = await Promise.all(
+            rawImages.map(async (item) => {
+              const c = await compressImageForAi(item.dataUrl);
+              return {
+                label: item.label,
+                mimeType: c.mimeType,
+                base64Data: c.base64Data,
+              };
+            }),
           );
+
           return {
-            label: item.label,
-            mimeType: compressed.mimeType,
-            base64Data: compressed.base64Data,
+            id: grp.id,
+            category: grp.category as "regional" | "lokal",
+            indicatorName: grp.indicatorName,
+            lampiranTitle: grp.lampiranTitle,
+            aiInstruction: grp.aiInstruction,
+            images: compressedImages,
           };
         }),
       );
@@ -297,7 +659,7 @@ export default function AnalisaCuacaPage() {
             diseminasi: form.diseminasi,
             hujan: form.hujan,
           },
-          images: compressedPayload,
+          groups: groupsPayload,
         }),
       });
 
@@ -306,9 +668,23 @@ export default function AnalisaCuacaPage() {
         throw new Error(data.error || "Gagal menghasilkan analisis AI.");
       }
 
-      setAnalysis(data.analysis);
+      const returnedMap = (data.groupAnalyses || {}) as Record<string, string>;
+
+      setAttachmentGroups((prev) =>
+        prev.map((g) =>
+          returnedMap[g.id] !== undefined
+            ? { ...g, analysisText: returnedMap[g.id] }
+            : g,
+        ),
+      );
+      if (data.kesimpulan) {
+        setKesimpulan(data.kesimpulan);
+      }
+
       setStep(2);
-      showToast("Analisis cuaca berhasil disusun oleh Gemini AI!");
+      showToast(
+        `Analisis AI selesai untuk ${groupsReadyForAi.length} indikator cuaca!`,
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -322,17 +698,17 @@ export default function AnalisaCuacaPage() {
 
   const confirmResetAll = () => {
     setForm(getInitialForm());
-    setAnalysis(getInitialAnalysis());
-    setAttachments(getInitialAttachments());
+    setBeritaImages([]);
+    setAttachmentGroups(getDefaultAttachmentGroups());
+    setKesimpulan("");
+    setPdfLayout(getInitialPdfLayout());
     localStorage.removeItem(FORM_STORAGE_KEY);
-    localStorage.removeItem(ANALYSIS_STORAGE_KEY);
+    localStorage.removeItem(GROUPS_META_STORAGE_KEY);
+    localStorage.removeItem(KESIMPULAN_STORAGE_KEY);
+    localStorage.removeItem(LAYOUT_STORAGE_KEY);
     setShowResetModal(false);
     setStep(1);
-    showToast("Seluruh data & lampiran Analisa Cuaca telah direset.");
-  };
-
-  const handlePrintPdf = () => {
-    window.print();
+    showToast("Seluruh data, berita sosmed & lampiran telah direset.");
   };
 
   const inputClass =
@@ -342,9 +718,8 @@ export default function AnalisaCuacaPage() {
 
   return (
     <div className="relative">
-      {/* ================= AREA UI LAYAR (DISEMBUNYIKAN SAAT PRINT PDF) ================= */}
+      {/* ================= AREA UI LAYAR ================= */}
       <div className="no-print space-y-6">
-        {/* FLOATING TOAST */}
         {toastMessage && (
           <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#2B2523] text-[#FFFDFB] text-xs font-semibold shadow-xl border border-white/10">
             <div className="w-5 h-5 rounded-full bg-[#E06D44] flex items-center justify-center shrink-0">
@@ -354,7 +729,7 @@ export default function AnalisaCuacaPage() {
           </div>
         )}
 
-        {/* CUSTOM MODAL KONFIRMASI RESET */}
+        {/* MODAL KONFIRMASI RESET */}
         {showResetModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2B2523]/35 backdrop-blur-sm">
             <div className="bento-card w-full max-w-md rounded-3xl p-6 md:p-7 border border-white/80 shadow-2xl space-y-5">
@@ -368,7 +743,7 @@ export default function AnalisaCuacaPage() {
                       Reset Analisa & Lampiran?
                     </h3>
                     <p className="text-xs text-[#6E5D54] mt-0.5">
-                      Seluruh teks, hasil AI, dan gambar akan dihapus
+                      Kembalikan semua data & susunan lampiran ke awal
                     </p>
                   </div>
                 </div>
@@ -382,8 +757,8 @@ export default function AnalisaCuacaPage() {
               </div>
 
               <p className="text-xs leading-relaxed text-[#5C4D46] bg-white/60 p-3.5 rounded-2xl border border-[#E6D5C9]">
-                Tindakan ini akan mengosongkan semua input kejadian, gambar peta
-                cuaca yang sudah diunggah, serta narasi hasil analisis AI.
+                Seluruh teks kejadian, screenshot berita sosmed, susunan
+                lampiran kustom, dan narasi hasil AI akan dikosongkan.
               </p>
 
               <div className="flex items-center justify-end gap-2.5">
@@ -406,7 +781,105 @@ export default function AnalisaCuacaPage() {
           </div>
         )}
 
-        {/* HEADER & STEPPER NAVIGATION */}
+        {/* MODAL TAMBAH LAMPIRAN KUSTOM BARU */}
+        {showAddGroupModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2B2523]/35 backdrop-blur-sm">
+            <div className="bento-card w-full max-w-lg rounded-3xl p-6 md:p-7 border border-white/80 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-[#2B2523]">
+                    Tambah Lampiran Baru (Lampiran {checkedGroups.length + 1})
+                  </h3>
+                  <p className="text-xs text-[#6E5D54]">
+                    Pilih apakah lampiran ikut dianalisis Gemini atau hanya
+                    dicetak di halaman Lampiran.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddGroupModal(false)}
+                  className="p-1.5 rounded-full text-[#8C7A70] hover:text-[#2B2523] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3.5">
+                <div>
+                  <label className={labelClass}>
+                    Peran & Kategori Analisis
+                  </label>
+                  <select
+                    value={newGroupCategory}
+                    onChange={(e) =>
+                      setNewGroupCategory(e.target.value as AttachmentCategory)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="regional">
+                      Analisis Regional — Dianalisis Gemini AI & Masuk Tabel
+                      Regional
+                    </option>
+                    <option value="lokal">
+                      Analisis Lokal — Dianalisis Gemini AI & Masuk Tabel Lokal
+                    </option>
+                    <option value="lampiran_only">
+                      Hanya Lampiran — Tanpa Analisis AI (Cetak di Halaman
+                      Lampiran Saja)
+                    </option>
+                  </select>
+                </div>
+
+                {newGroupCategory !== "lampiran_only" && (
+                  <div>
+                    <label className={labelClass}>
+                      Nama Indikator di Tabel Analisis Meteorologi
+                    </label>
+                    <input
+                      type="text"
+                      value={newGroupIndicator}
+                      onChange={(e) => setNewGroupIndicator(e.target.value)}
+                      placeholder="Contoh: Suhu Muka Laut (SST) / Indeks CAPE"
+                      className={inputClass}
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className={labelClass}>
+                    Judul Lampiran di Halaman Belakang PDF
+                  </label>
+                  <input
+                    type="text"
+                    value={newGroupLampiranTitle}
+                    onChange={(e) => setNewGroupLampiranTitle(e.target.value)}
+                    placeholder="Contoh: Peta Anomali Suhu Muka Laut Perairan Kaltim"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddGroupModal(false)}
+                  className="px-4 py-2.5 rounded-2xl bg-white/80 hover:bg-white border border-[#E2CFC2] text-xs font-semibold text-[#5C4D46] cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addNewAttachmentGroup()}
+                  className="px-5 py-2.5 rounded-2xl bg-[#E06D44] hover:bg-[#cc5c35] text-white text-xs font-semibold shadow-md shadow-[#E06D44]/25 cursor-pointer"
+                >
+                  Tambahkan Lampiran
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* HEADER HALAMAN */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-[#C85A32] mb-1">
@@ -416,8 +889,8 @@ export default function AnalisaCuacaPage() {
               Analisa Cuaca Ekstrem.
             </h1>
             <p className="text-sm text-[#6E5D54] mt-1">
-              Unggah peta cuaca, bantu analisis dengan Gemini Vision, review
-              kalimat, lalu cetak ke PDF resmi A4.
+              Pilih & urutkan lampiran secara dinamis, analisis dengan Gemini
+              Vision, lalu rapikan langsung di Preview PDF A4.
             </p>
           </div>
 
@@ -437,21 +910,19 @@ export default function AnalisaCuacaPage() {
             {
               num: 1 as const,
               title: "1. Input Data & Lampiran",
-              sub: `${uploadedCount} gambar terunggah`,
+              sub: `${checkedGroups.length} lampiran aktif • ${totalUploadedImages} gambar`,
               icon: ImageIcon,
             },
             {
               num: 2 as const,
               title: "2. Analisis AI & Edit",
-              sub: analysis.kesimpulan
-                ? "Siap direview"
-                : "Review narasi cuaca",
+              sub: `${activeAnalysisGroups.length} indikator dibahas`,
               icon: FileEdit,
             },
             {
               num: 3 as const,
-              title: "3. Preview & Cetak PDF",
-              sub: "Dokumen Resmi A4 BMKG",
+              title: "3. Edit Preview & Cetak PDF",
+              sub: "Rapikan Teks, Gambar & Halaman",
               icon: FileCheck2,
             },
           ].map((item) => {
@@ -492,12 +963,11 @@ export default function AnalisaCuacaPage() {
           })}
         </div>
 
-        {/* BANNER ERROR AI JIKA ADA */}
         {aiError && (
           <div className="rounded-2xl bg-red-50/95 border border-red-200 p-4 flex items-start gap-3 text-red-800">
             <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <div className="text-xs space-y-1 flex-1">
-              <p className="font-bold">Gagal Menjalankan Analisis AI</p>
+              <p className="font-bold">Perhatian Sebelum Analisis AI</p>
               <p>{aiError}</p>
             </div>
             <button
@@ -510,22 +980,19 @@ export default function AnalisaCuacaPage() {
           </div>
         )}
 
-        {/* ================= STEP 1: INPUT TEKS & UPLOAD GAMBAR ================= */}
+        {/* ================= STEP 1: INPUT TEKS, BERITA SOSMED, & LAMPIRAN DINAMIS ================= */}
         {step === 1 && (
           <div className="space-y-6">
-            {/* Bar Tautan Cepat Unduh Data Cuaca */}
             <section className="bento-card rounded-3xl p-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                <div>
-                  <h2 className="text-sm font-bold text-[#2B2523]">
-                    Pintasan Sumber Data Meteorologi
-                  </h2>
-                  <p className="text-xs text-[#6E5D54]">
-                    Unduh atau screenshot peta dari portal berikut, lalu unggah
-                    atau tekan <span className="font-bold">Ctrl+V</span> pada
-                    kotak lampiran di bawah.
-                  </p>
-                </div>
+              <div className="mb-3">
+                <h2 className="text-sm font-bold text-[#2B2523]">
+                  Pintasan Sumber Data Meteorologi
+                </h2>
+                <p className="text-xs text-[#6E5D54]">
+                  Unduh atau screenshot peta dari portal berikut, lalu unggah
+                  atau tekan <span className="font-bold">Ctrl+V</span> pada
+                  kotak lampiran.
+                </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 {QUICK_LINKS_DATA.map((link) => (
@@ -548,7 +1015,7 @@ export default function AnalisaCuacaPage() {
               </div>
             </section>
 
-            {/* Form Informasi Kejadian & Penandatangan */}
+            {/* Bagian 1: Data Teks Informasi Kejadian + Gambar Berita Sosmed + Nama & NIP */}
             <section className="bento-card rounded-3xl p-6 space-y-4">
               <h2 className="text-base font-bold text-[#2B2523] pb-2 border-b border-[#E6D5C9]/70">
                 1. Data Teks Informasi Kejadian & Penandatangan
@@ -585,7 +1052,7 @@ export default function AnalisaCuacaPage() {
                     type="text"
                     value={form.hariTanggal}
                     onChange={(e) => updateForm("hariTanggal", e.target.value)}
-                    placeholder="Contoh: Senin, 1 Januari 2026"
+                    placeholder="Contoh: Rabu, 28 Januari 2026"
                     className={inputClass}
                   />
                 </div>
@@ -624,6 +1091,29 @@ export default function AnalisaCuacaPage() {
                   onChange={(e) => updateForm("dampak", e.target.value)}
                   placeholder={`1. Pohon tumbang di Jl. ...\n2. Banjir/genangan di Jl. ...\n(Sumber: Laporan Tim ITS-TRC / BPBD KOTA SAMARINDA)`}
                   className={inputClass}
+                />
+              </div>
+
+              {/* INPUT OPSIONAL GAMBAR BERITA SOSMED DI BAWAH DAMPAK */}
+              <div className="p-4 rounded-2xl bg-[#FFF8F3]/80 border border-[#E6D5C9] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Newspaper className="w-4 h-4 text-[#E06D44]" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#2B2523]">
+                      Gambar Berita / Tangkap Layar Sosmed (Opsional)
+                    </span>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-stone-200/80 text-stone-700 text-[11px] font-semibold">
+                    Tampil di kolom Kejadian PDF • Tidak dianalisis Gemini
+                  </span>
+                </div>
+
+                <MultiImageSlot
+                  label="Screenshot Berita / Sosmed"
+                  maxFiles={3}
+                  hint="Maksimal 3 gambar (klik, drag & drop, atau Ctrl+V). Otomatis ditata rapi di bawah teks Kejadian pada tabel PDF."
+                  images={beritaImages}
+                  onChange={setBeritaImages}
                 />
               </div>
 
@@ -677,12 +1167,13 @@ export default function AnalisaCuacaPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[#E6D5C9]/60">
+              {/* NAMA KEPALA STASIUN & PRAKIRAWAN + NIP PERSIS DI BAWAHNYA */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-3.5 pt-3 border-t border-[#E6D5C9]/60">
                 <div>
                   <label className={labelClass}>Nama Kepala Stasiun</label>
                   <input
                     type="text"
-                    value={form.namaKepalaStasiun}
+                    value={form.namaKepalaStasiun ?? ""}
                     onChange={(e) =>
                       updateForm("namaKepalaStasiun", e.target.value)
                     }
@@ -694,7 +1185,7 @@ export default function AnalisaCuacaPage() {
                   <label className={labelClass}>Nama Prakirawan</label>
                   <input
                     type="text"
-                    value={form.namaPrakirawan}
+                    value={form.namaPrakirawan ?? ""}
                     onChange={(e) =>
                       updateForm("namaPrakirawan", e.target.value)
                     }
@@ -702,167 +1193,309 @@ export default function AnalisaCuacaPage() {
                     className={inputClass}
                   />
                 </div>
+
+                <div>
+                  <label className={labelClass}>
+                    NIP Kepala Stasiun (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.nipKepalaStasiun ?? ""}
+                    onChange={(e) =>
+                      updateForm("nipKepalaStasiun", e.target.value)
+                    }
+                    placeholder="Contoh: 199805102021061001"
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>
+                    NIP Prakirawan (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.nipPrakirawan ?? ""}
+                    onChange={(e) =>
+                      updateForm("nipPrakirawan", e.target.value)
+                    }
+                    placeholder="Contoh: 199805102021061001"
+                    className={inputClass}
+                  />
+                </div>
               </div>
             </section>
 
-            {/* Grid Upload Lampiran 1 - 7 */}
-            <section className="bento-card rounded-3xl p-6 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#E6D5C9]/70">
+            {/* Bagian 2: Daftar Lampiran Dinamis */}
+            <section className="bento-card rounded-3xl p-6 space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#E6D5C9]/70">
                 <div>
                   <h2 className="text-base font-bold text-[#2B2523]">
-                    2. Upload Lampiran Peta & Citra Cuaca (Lampiran 1 – 7)
+                    2. Kelola & Upload Lampiran Cuaca Dinamis
                   </h2>
-                  <p className="text-xs text-[#6E5D54]">
-                    Bisa klik pilih file, drag & drop, atau klik kotak lalu{" "}
-                    <span className="font-semibold text-[#2B2523]">
-                      Paste (Ctrl+V)
-                    </span>{" "}
-                    dari screenshot.
+                  <p className="text-xs text-[#6E5D54] mt-0.5">
+                    Centang lampiran yang ingin disertakan, geser panah{" "}
+                    <span className="font-bold">↑ / ↓</span> untuk mengubah
+                    urutan <span className="font-bold">Lampiran 1..N</span>,
+                    atau tambahkan lampiran baru.
                   </p>
                 </div>
-                <span className="self-start sm:self-auto px-3 py-1 rounded-full bg-[#E06D44]/12 text-[#C85A32] text-xs font-bold">
-                  {uploadedCount} Gambar Siap
-                </span>
-              </div>
 
-              {/* Lampiran 1 & 6 */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <SingleImageSlot
-                  label="Lampiran 1: Analisis Angin (3000 ft / 925 hPa)"
-                  image={attachments.angin3000ft}
-                  onChange={(img) => updateSingleAttachment("angin3000ft", img)}
-                />
-                <SingleImageSlot
-                  label="Lampiran 6: Peta Sebaran Hujan Harian"
-                  image={attachments.petaHujanHarian}
-                  onChange={(img) =>
-                    updateSingleAttachment("petaHujanHarian", img)
-                  }
-                />
-              </div>
-
-              {/* Lampiran 2: RH */}
-              <div className="p-4 rounded-2xl bg-white/50 border border-[#E6D5C9] space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#6E5D54]">
-                  Lampiran 2: Kelembapan Udara (Relative Humidity)
-                </p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <SingleImageSlot
-                    label="RH Lapisan 850 mb"
-                    image={attachments.rh850}
-                    onChange={(img) => updateSingleAttachment("rh850", img)}
-                  />
-                  <SingleImageSlot
-                    label="RH Lapisan 700 mb"
-                    image={attachments.rh700}
-                    onChange={(img) => updateSingleAttachment("rh700", img)}
-                  />
-                  <SingleImageSlot
-                    label="RH Lapisan 500 mb"
-                    image={attachments.rh500}
-                    onChange={(img) => updateSingleAttachment("rh500", img)}
-                  />
+                <div className="flex items-center gap-2 self-start md:self-auto">
+                  <span className="px-3 py-1.5 rounded-full bg-[#E06D44]/12 text-[#C85A32] text-xs font-bold">
+                    {checkedGroups.length} Aktif • {totalUploadedImages} Gambar
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddGroupModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#2B2523] hover:bg-[#3f3734] text-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Lampiran</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Lampiran 3: Labilitas */}
-              <div className="p-4 rounded-2xl bg-white/50 border border-[#E6D5C9] space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#6E5D54]">
-                  Lampiran 3: Indeks Labilitas Udara
-                </p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <SingleImageSlot
-                    label="K-Index (KI)"
-                    image={attachments.labilitasKI}
-                    onChange={(img) =>
-                      updateSingleAttachment("labilitasKI", img)
-                    }
-                  />
-                  <SingleImageSlot
-                    label="Lifted Index (LI)"
-                    image={attachments.labilitasLI}
-                    onChange={(img) =>
-                      updateSingleAttachment("labilitasLI", img)
-                    }
-                  />
-                  <SingleImageSlot
-                    label="Showalter Index (SI)"
-                    image={attachments.labilitasSI}
-                    onChange={(img) =>
-                      updateSingleAttachment("labilitasSI", img)
-                    }
-                  />
+              <div className="space-y-4">
+                {attachmentGroups.map((grp, idx) => {
+                  const imgsInGroup = getGroupUploadedImages(grp);
+                  const activeNo = checkedNumberMap[grp.id];
+                  const badge = CATEGORY_BADGE[grp.category];
+                  const currentCols =
+                    grp.gridCols ?? (grp.pdfLayout === "stack" ? 1 : 2);
+
+                  return (
+                    <div
+                      key={grp.id}
+                      className={`rounded-3xl border p-4 md:p-5 transition ${
+                        grp.checked
+                          ? "bg-white/70 border-[#DEC8B8] shadow-sm"
+                          : "bg-white/35 border-[#E6D5C9]/70 opacity-65"
+                      }`}
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#EFE2D8]">
+                        <div className="flex items-start sm:items-center gap-3 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={grp.checked}
+                            onChange={() => toggleGroupChecked(grp.id)}
+                            className="mt-1 sm:mt-0 w-4 h-4 accent-[#E06D44] rounded cursor-pointer shrink-0"
+                            title="Sertakan lampiran ini ke analisis & PDF"
+                          />
+
+                          <div className="flex flex-wrap items-center gap-2 flex-1">
+                            {grp.checked ? (
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#E06D44] text-white text-[11px] font-bold shrink-0">
+                                Lampiran {activeNo}
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full bg-stone-200 text-stone-600 text-[11px] font-semibold shrink-0">
+                                Dilewati
+                              </span>
+                            )}
+
+                            <input
+                              type="text"
+                              value={grp.lampiranTitle}
+                              onChange={(e) =>
+                                updateGroupField(
+                                  grp.id,
+                                  "lampiranTitle",
+                                  e.target.value,
+                                )
+                              }
+                              className="flex-1 min-w-[200px] bg-transparent hover:bg-white/80 focus:bg-white px-2 py-1 rounded-xl border border-transparent hover:border-[#E2CFC2] focus:border-[#E06D44] focus:outline-none text-sm font-bold text-[#2B2523]"
+                              title="Klik untuk mengubah judul lampiran"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pl-7 lg:pl-0">
+                          <select
+                            value={grp.category}
+                            onChange={(e) =>
+                              updateGroupField(
+                                grp.id,
+                                "category",
+                                e.target.value as AttachmentCategory,
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-full border text-[11px] font-bold focus:outline-none cursor-pointer ${badge.colorClass}`}
+                          >
+                            <option value="regional">
+                              Analisis Regional (AI)
+                            </option>
+                            <option value="lokal">Analisis Lokal (AI)</option>
+                            <option value="lampiran_only">
+                              Hanya Lampiran (Tanpa AI)
+                            </option>
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextCols =
+                                currentCols === 1
+                                  ? 2
+                                  : currentCols === 2
+                                    ? 3
+                                    : 1;
+                              updateGroupField(grp.id, "gridCols", nextCols);
+                              updateGroupField(
+                                grp.id,
+                                "pdfLayout",
+                                nextCols === 1 ? "stack" : "grid",
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 hover:bg-white border border-[#E2CFC2] text-[11px] font-semibold text-[#5C4D46] cursor-pointer"
+                            title="Ubah susunan kolom gambar di halaman PDF"
+                          >
+                            {currentCols === 1 ? (
+                              <>
+                                <Rows3 className="w-3 h-3 text-[#E06D44]" />
+                                <span>Vertikal</span>
+                              </>
+                            ) : (
+                              <>
+                                <LayoutGrid className="w-3 h-3 text-[#E06D44]" />
+                                <span>{currentCols} Kolom</span>
+                              </>
+                            )}
+                          </button>
+
+                          <div className="inline-flex items-center rounded-full bg-white/85 border border-[#E2CFC2] p-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveGroupOrderByIndex(idx, -1)}
+                              className="p-1 rounded-full hover:bg-[#EFE2D8] disabled:opacity-25 cursor-pointer"
+                              title="Geser urutan naik"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5 text-[#2B2523]" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === attachmentGroups.length - 1}
+                              onClick={() => moveGroupOrderByIndex(idx, 1)}
+                              className="p-1 rounded-full hover:bg-[#EFE2D8] disabled:opacity-25 cursor-pointer"
+                              title="Geser urutan turun"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5 text-[#2B2523]" />
+                            </button>
+                          </div>
+
+                          {grp.isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => removeCustomGroup(grp.id)}
+                              className="p-1.5 rounded-full text-red-600 hover:bg-red-50 transition cursor-pointer"
+                              title="Hapus lampiran tambahan ini"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {grp.checked && grp.category !== "lampiran_only" && (
+                        <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
+                          <span className="text-[#7A685F] font-semibold shrink-0">
+                            Label Indikator di Tabel Analisis:
+                          </span>
+                          <input
+                            type="text"
+                            value={grp.indicatorName}
+                            onChange={(e) =>
+                              updateGroupField(
+                                grp.id,
+                                "indicatorName",
+                                e.target.value,
+                              )
+                            }
+                            className="flex-1 max-w-md px-3 py-1 rounded-xl bg-white/80 border border-[#E2CFC2] text-xs font-semibold text-[#2B2523] focus:outline-none focus:border-[#E06D44]"
+                          />
+                          <span className="text-[11px] text-[#7A685F]">
+                            ({imgsInGroup.length} gambar terunggah)
+                          </span>
+                        </div>
+                      )}
+
+                      {grp.checked && (
+                        <div className="mt-3.5">
+                          {grp.mode === "slots" ? (
+                            <div
+                              className={`grid grid-cols-1 ${
+                                grp.slots.length === 2
+                                  ? "md:grid-cols-2"
+                                  : grp.slots.length >= 3
+                                    ? "md:grid-cols-3"
+                                    : ""
+                              } gap-4`}
+                            >
+                              {grp.slots.map((slot) => (
+                                <SingleImageSlot
+                                  key={slot.id}
+                                  label={slot.label}
+                                  image={slot.image}
+                                  onChange={(img) =>
+                                    updateSlotImage(grp.id, slot.id, img)
+                                  }
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <MultiImageSlot
+                              label={grp.lampiranTitle}
+                              images={grp.multiImages}
+                              onChange={(imgs) =>
+                                updateGroupField(grp.id, "multiImages", imgs)
+                              }
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Panel Cepat Tambah Lampiran (> 7 Lampiran) */}
+              <div className="p-4 rounded-3xl bg-[#FFF8F3]/85 border border-dashed border-[#DEC8B8] space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#2B2523]">
+                      Butuh Parameter Tambahan (Lampiran{" "}
+                      {checkedGroups.length + 1}, {checkedGroups.length + 2},
+                      dst.)?
+                    </p>
+                    <p className="text-[11px] text-[#7A685F]">
+                      Klik preset cepat di bawah atau buat lampiran kustom
+                      sesuai kebutuhan analisis kejadian.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddGroupModal(true)}
+                    className="self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#E06D44] hover:bg-[#cc5c35] text-white text-xs font-semibold shadow-sm cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Buat Lampiran Kustom</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {CUSTOM_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => addNewAttachmentGroup(preset)}
+                      className="px-3 py-1.5 rounded-full bg-white hover:bg-[#E06D44]/10 border border-[#E2CFC2] hover:border-[#E06D44] text-xs font-semibold text-[#5C4D46] hover:text-[#C85A32] transition cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Lampiran 4: Peringatan Dini Multi-Upload */}
-              <div className="p-4 rounded-2xl bg-white/50 border border-[#E6D5C9]">
-                <MultiImageSlot
-                  label="Lampiran 4: Infografis Peringatan Dini"
-                  images={attachments.peringatanDiniList}
-                  onChange={(imgs) =>
-                    setAttachments((prev) => ({
-                      ...prev,
-                      peringatanDiniList: imgs,
-                    }))
-                  }
-                />
-              </div>
-
-              {/* Lampiran 5: Gelombang Atmosfer */}
-              <div className="p-4 rounded-2xl bg-white/50 border border-[#E6D5C9] space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#6E5D54]">
-                  Lampiran 5: Gelombang Atmosfer (NCICS & BOM)
-                </p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <SingleImageSlot
-                    label="Peta OLR / Gelombang Ekuator NCICS"
-                    image={attachments.gelombangNcics}
-                    onChange={(img) =>
-                      updateSingleAttachment("gelombangNcics", img)
-                    }
-                  />
-                  <SingleImageSlot
-                    label="Diagram Fase MJO (BOM)"
-                    image={attachments.gelombangBom}
-                    onChange={(img) =>
-                      updateSingleAttachment("gelombangBom", img)
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* Lampiran 7: Satelit, Radar, SATAID */}
-              <div className="p-4 rounded-2xl bg-white/50 border border-[#E6D5C9] space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#6E5D54]">
-                  Lampiran 7: Penginderaan Jauh (Satelit, Radar & SATAID)
-                </p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <SingleImageSlot
-                    label="Citra Satelit Cuaca (Himawari)"
-                    image={attachments.citraSatelit}
-                    onChange={(img) =>
-                      updateSingleAttachment("citraSatelit", img)
-                    }
-                  />
-                  <SingleImageSlot
-                    label="Citra Radar Cuaca"
-                    image={attachments.citraRadar}
-                    onChange={(img) =>
-                      updateSingleAttachment("citraRadar", img)
-                    }
-                  />
-                  <SingleImageSlot
-                    label="Analisa Time-Series SATAID"
-                    image={attachments.analisaSataid}
-                    onChange={(img) =>
-                      updateSingleAttachment("analisaSataid", img)
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* Tombol Aksi Step 1 -> Analisis AI */}
               <div className="pt-3 flex flex-col sm:flex-row items-center justify-end gap-3">
                 <button
                   type="button"
@@ -881,12 +1514,12 @@ export default function AnalisaCuacaPage() {
                   {analyzing ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Menganalisis Peta Cuaca dengan Gemini...</span>
+                      <span>Menganalisis Lampiran Aktif dengan Gemini...</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4" />
-                      <span>Analisis dengan Gemini AI</span>
+                      <span>Analisis Lampiran Terpilih dengan Gemini AI</span>
                     </>
                   )}
                 </button>
@@ -895,7 +1528,7 @@ export default function AnalisaCuacaPage() {
           </div>
         )}
 
-        {/* ================= STEP 2: REVIEW & EDIT HASIL ANALISIS AI ================= */}
+        {/* ================= STEP 2: REVIEW & EDIT DINAMIS HASIL AI ================= */}
         {step === 2 && (
           <section className="bento-card rounded-3xl p-6 md:p-8 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E6D5C9]/70">
@@ -904,8 +1537,9 @@ export default function AnalisaCuacaPage() {
                   Review & Edit Narasi Analisis Meteorologi
                 </h2>
                 <p className="text-xs text-[#6E5D54]">
-                  Periksa angka indeks, jam WITA/UTC, dan interpretasi sinoptik
-                  sebelum digenerate ke dokumen PDF.
+                  Menampilkan {activeAnalysisGroups.length} indikator aktif yang
+                  dicentang (kamu juga tetap bisa mengedit teks & merapikan tata
+                  letak langsung di atas kertas pada Langkah 3).
                 </p>
               </div>
 
@@ -929,94 +1563,57 @@ export default function AnalisaCuacaPage() {
               </button>
             </div>
 
-            <div className="space-y-4">
-              <div>
-                <label className={labelClass}>
-                  Analisis Regional — Tekanan Udara dan Pola Angin
-                </label>
-                <textarea
-                  rows={4}
-                  value={analysis.tekananDanAngin}
-                  onChange={(e) =>
-                    updateAnalysis("tekananDanAngin", e.target.value)
-                  }
-                  placeholder="Hasil analisis pola angin / konvergensi / belokan angin..."
-                  className={inputClass}
-                />
+            {activeAnalysisGroups.length === 0 ? (
+              <div className="p-6 rounded-2xl bg-white/65 border border-[#E6D5C9] text-center text-xs text-[#6E5D54]">
+                Belum ada lampiran berkategori <b>Analisis Regional</b> atau{" "}
+                <b>Analisis Lokal</b> yang dicentang pada Langkah 1.
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className={labelClass}>
-                    Analisis Regional — Kelembapan Udara (850, 700, 500 mb)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={analysis.kelembapanUdara}
-                    onChange={(e) =>
-                      updateAnalysis("kelembapanUdara", e.target.value)
-                    }
-                    placeholder="Hasil analisis kelembapan udara berbagai lapisan..."
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label className={labelClass}>
-                    Analisis Regional — Gelombang Atmosfer (MJO / NCICS)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={analysis.gelombangAtmosfer}
-                    onChange={(e) =>
-                      updateAnalysis("gelombangAtmosfer", e.target.value)
-                    }
-                    placeholder="Hasil analisis aktivitas MJO dan gelombang ekuator..."
-                    className={inputClass}
-                  />
-                </div>
+            ) : (
+              <div className="space-y-4">
+                {activeAnalysisGroups.map((grp) => {
+                  const imgCount = getGroupUploadedImages(grp).length;
+                  return (
+                    <div key={grp.id}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label className="text-xs font-semibold uppercase tracking-wider text-[#6E5D54]">
+                          {grp.category === "regional"
+                            ? "Analisis Regional"
+                            : "Analisis Lokal"}{" "}
+                          — {grp.indicatorName}
+                        </label>
+                        <span className="text-[11px] text-[#7A685F]">
+                          Lampiran {checkedNumberMap[grp.id]} • {imgCount}{" "}
+                          gambar
+                        </span>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={grp.analysisText}
+                        onChange={(e) =>
+                          updateGroupField(
+                            grp.id,
+                            "analysisText",
+                            e.target.value,
+                          )
+                        }
+                        placeholder={`Tulis atau generate analisis untuk ${grp.indicatorName}...`}
+                        className={inputClass}
+                      />
+                    </div>
+                  );
+                })}
               </div>
+            )}
 
-              <div>
-                <label className={labelClass}>
-                  Analisis Lokal — Labilitas Udara (K-Index, L-Index, S-Index)
-                </label>
-                <textarea
-                  rows={3}
-                  value={analysis.labilitasUdara}
-                  onChange={(e) =>
-                    updateAnalysis("labilitasUdara", e.target.value)
-                  }
-                  placeholder="Nilai K-Index ..., L-Index ..., dan S-Index ..."
-                  className={inputClass}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass}>
-                  Analisis Lokal — Citra Satelit, SATAID, dan Radar Cuaca
-                </label>
-                <textarea
-                  rows={6}
-                  value={analysis.citraSatelitRadarSataid}
-                  onChange={(e) =>
-                    updateAnalysis("citraSatelitRadarSataid", e.target.value)
-                  }
-                  placeholder="Analisis suhu puncak awan Himawari, grafik penurunan suhu SATAID, dan reflektivitas dBz Radar Balikpapan..."
-                  className={inputClass}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass}>Kesimpulan</label>
-                <textarea
-                  rows={6}
-                  value={analysis.kesimpulan}
-                  onChange={(e) => updateAnalysis("kesimpulan", e.target.value)}
-                  placeholder="Ringkasan menyeluruh pemicu cuaca ekstrem skala regional & lokal..."
-                  className={inputClass}
-                />
-              </div>
+            <div className="pt-2 border-t border-[#E6D5C9]/70">
+              <label className={labelClass}>Kesimpulan</label>
+              <textarea
+                rows={6}
+                value={kesimpulan}
+                onChange={(e) => setKesimpulan(e.target.value)}
+                placeholder="Ringkasan menyeluruh pemicu cuaca ekstrem dari seluruh indikator aktif..."
+                className={inputClass}
+              />
             </div>
 
             <div className="pt-3 flex items-center justify-between gap-3">
@@ -1026,7 +1623,7 @@ export default function AnalisaCuacaPage() {
                 className="inline-flex items-center gap-1.5 px-5 py-3 rounded-2xl bg-white/85 hover:bg-white border border-[#E2CFC2] text-xs font-semibold text-[#2B2523] transition cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
-                <span>Kembali ke Data & Gambar</span>
+                <span>Kembali ke Data & Lampiran</span>
               </button>
 
               <button
@@ -1034,46 +1631,149 @@ export default function AnalisaCuacaPage() {
                 onClick={() => setStep(3)}
                 className="inline-flex items-center gap-2 px-7 py-3 rounded-2xl bg-[#E06D44] hover:bg-[#cc5c35] text-white font-semibold text-sm shadow-lg shadow-[#E06D44]/25 transition cursor-pointer"
               >
-                <span>Lanjut Preview Dokumen PDF</span>
+                <span>Lanjut Rapikan & Preview PDF</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           </section>
         )}
 
-        {/* ================= STEP 3: TOOLBAR PREVIEW & TOMBOL CETAK PDF ================= */}
+        {/* ================= STEP 3: STUDIO EDIT PREVIEW & CETAK PDF ================= */}
         {step === 3 && (
-          <div className="bento-card rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
+          <div className="bento-card rounded-3xl p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/85 hover:bg-white border border-[#E2CFC2] text-xs font-semibold text-[#2B2523] transition cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Kembali ke Form</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsInlineEditable((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl border text-xs font-bold transition cursor-pointer ${
+                    isInlineEditable
+                      ? "bg-amber-500 text-white border-amber-600 shadow-sm"
+                      : "bg-white/85 hover:bg-white text-[#2B2523] border-[#E2CFC2]"
+                  }`}
+                >
+                  {isInlineEditable ? (
+                    <>
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Lihat Pratinjau Bersih</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Aktifkan Mode Edit & Rapikan PDF</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetPdfLayoutOnly}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-white/75 hover:bg-white border border-[#E2CFC2] text-xs font-semibold text-[#6E5D54] transition cursor-pointer"
+                  title="Kembalikan ukuran font, spasi, dan tinggi gambar ke awal"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Tata Letak</span>
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setStep(2)}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/85 hover:bg-white border border-[#E2CFC2] text-xs font-semibold text-[#2B2523] transition cursor-pointer"
+                onClick={handlePrintPdf}
+                className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-7 py-3 rounded-2xl bg-[#E06D44] hover:bg-[#cc5c35] text-white font-semibold text-sm shadow-lg shadow-[#E06D44]/30 transition cursor-pointer"
               >
-                <ChevronLeft className="w-4 h-4" />
-                <span>Edit Kalimat Analisis</span>
+                <Printer className="w-4 h-4" />
+                <span>Generate / Simpan PDF</span>
               </button>
-              <p className="text-xs text-[#6E5D54] hidden md:block">
-                Tips Cetak: Pilih{" "}
-                <span className="font-bold text-[#2B2523]">Save as PDF</span>,
-                ukuran kertas <span className="font-bold">A4</span>, dan matikan
-                opsi <em>Headers and footers</em> browser.
-              </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handlePrintPdf}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3 rounded-2xl bg-[#E06D44] hover:bg-[#cc5c35] text-white font-semibold text-sm shadow-lg shadow-[#E06D44]/30 transition cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Generate / Simpan PDF</span>
-            </button>
+            {/* BAR KONTROL GLOBAL FONT (9.5pt - 12.5pt), KERAPATAN TABEL, & LEBAR KOLOM */}
+            <div className="pt-3 border-t border-[#E6D5C9]/70 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#5C4D46] mr-1">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#E06D44]" />
+                  <span>Ukuran Font:</span>
+                </span>
+                {([9.5, 10, 10.5, 11, 11.5, 12, 12.5] as const).map((pt) => (
+                  <button
+                    key={pt}
+                    type="button"
+                    onClick={() => updatePdfLayout("fontSizePt", pt)}
+                    className={`px-2.5 py-1 rounded-full border font-semibold transition cursor-pointer ${
+                      pdfLayout.fontSizePt === pt
+                        ? "bg-[#2B2523] text-white border-[#2B2523]"
+                        : "bg-white/75 text-[#5C4D46] border-[#E2CFC2] hover:bg-white"
+                    }`}
+                  >
+                    {pt}pt
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-[#5C4D46]">Spasi Tabel:</span>
+                {(
+                  [
+                    { id: "compact", label: "Rapat" },
+                    { id: "normal", label: "Normal" },
+                    { id: "relaxed", label: "Lega" },
+                  ] as const
+                ).map((pad) => (
+                  <button
+                    key={pad.id}
+                    type="button"
+                    onClick={() => updatePdfLayout("cellPadding", pad.id)}
+                    className={`px-2.5 py-1 rounded-full border font-semibold transition cursor-pointer ${
+                      pdfLayout.cellPadding === pad.id
+                        ? "bg-[#E06D44] text-white border-[#E06D44]"
+                        : "bg-white/75 text-[#5C4D46] border-[#E2CFC2] hover:bg-white"
+                    }`}
+                  >
+                    {pad.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-[#5C4D46]">
+                  Lebar Kolom Kiri ({pdfLayout.leftColWidthPct}%):
+                </span>
+                <input
+                  type="range"
+                  min={25}
+                  max={38}
+                  step={1}
+                  value={pdfLayout.leftColWidthPct}
+                  onChange={(e) =>
+                    updatePdfLayout("leftColWidthPct", Number(e.target.value))
+                  }
+                  className="w-24 accent-[#E06D44] cursor-pointer"
+                />
+              </div>
+            </div>
+
+            {isInlineEditable && (
+              <p className="text-[11px] text-[#7A685F] bg-[#FFF8F3] px-3.5 py-2 rounded-2xl border border-[#E6D5C9]">
+                <b>Tips Merapikan:</b> Klik teks mana saja di kertas putih di
+                bawah untuk mengedit kalimat atau NIP. Saat memilih{" "}
+                <b>Rata Kiri</b> pada Blok Tanda Tangan, gunakan slider{" "}
+                <b>Geser Kolom Kiri / Kanan</b> untuk mengatur posisi tanda
+                tangan agar proporsional.
+              </p>
+            )}
           </div>
         )}
       </div>
 
-      {/* ================= DOKUMEN A4 (TAMPIL DI STEP 3 & SELALU SIAP SAAT PRINT) ================= */}
+      {/* ================= KANVAS KERTAS A4 ================= */}
       <div
         className={
           step === 3
@@ -1083,8 +1783,16 @@ export default function AnalisaCuacaPage() {
       >
         <PdfReportView
           form={form}
-          analysis={analysis}
-          attachments={attachments}
+          beritaImages={beritaImages}
+          attachmentGroups={attachmentGroups}
+          kesimpulan={kesimpulan}
+          layout={pdfLayout}
+          isEditable={isInlineEditable}
+          onUpdateForm={updateForm}
+          onUpdateLayout={updatePdfLayout}
+          onUpdateGroupField={updateGroupField}
+          onMoveGroupOrder={moveGroupOrderById}
+          onUpdateKesimpulan={setKesimpulan}
         />
       </div>
     </div>
