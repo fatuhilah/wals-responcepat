@@ -1,26 +1,109 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --bg-peach-light: #fdf6ef;
+  --bg-sunset-mid: #f4dfd0;
+  --bg-taupe-warm: #e4c6b3;
+  --text-charcoal: #2b2523;
+  --accent-terracotta: #e06d44;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  color: var(--text-charcoal);
+  background:
+    radial-gradient(circle at 15% 15%, #fffaf5 0%, transparent 45%),
+    radial-gradient(circle at 85% 20%, #f5d6c1 0%, transparent 50%),
+    linear-gradient(160deg, #fbf1e8 0%, #efd7c6 50%, #dfc0ad 100%);
+  background-attachment: fixed;
+  min-height: 100vh;
+  font-family: var(--font-sans), sans-serif;
+}
+
+.font-serif-editorial {
+  font-family: var(--font-serif), Georgia, serif;
+}
+
+/* Bento Card Glassmorphism */
+.bento-card {
+  background: rgba(255, 253, 251, 0.78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 16px 40px -14px rgba(92, 61, 46, 0.14);
+}
+
+/* Halaman 2 s.d. akhir: margin atas & bawah 15mm */
+@page {
+  size: A4 portrait;
+  margin: 15mm 0 15mm 0;
+  @top-left {
+    content: "";
+  }
+  @top-center {
+    content: "";
+  }
+  @top-right {
+    content: "";
+  }
+  @bottom-left {
+    content: "";
+  }
+  @bottom-center {
+    content: "";
+  }
+  @bottom-right {
+    content: "";
+  }
+}
+
+/* Khusus Halaman 1: margin atas 0 agar header abu-abu mentok tepi atas */
+@page :first {
+  margin-top: 0;
+}
+
+/* Aturan khusus Cetak PDF A4 Resmi BMKG */
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Matikan pengulangan header tabel otomatis di halaman berikutnya */
+  thead {
+    display: table-row-group !important;
+  }
+
+  /* Cegah satu baris tabel kepotong di tengah pergantian halaman */
+  tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .page-break-before {
+    break-before: page;
+    page-break-before: always;
+  }
 }
