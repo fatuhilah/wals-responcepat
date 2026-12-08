@@ -118,7 +118,7 @@ export default function LoginPage() {
                 </span>
               </div>
               <p className="text-[11px] text-[#7A685F]">
-                Synoptic: <span className="font-semibold">{utcTime} UTC</span>
+                UTC: <span className="font-semibold">{utcTime} UTC</span>
               </p>
             </div>
           </div>
@@ -161,6 +161,12 @@ export default function LoginPage() {
                   </p>
                 </div>
               </div>
+              <p className="mt-4 pt-3 border-t border-[#E6D5C9]/60 text-center text-[11px] text-[#8C7A70]">
+                &copy; 2026{" "}
+                <span className="font-semibold text-[#5C4D46]">
+                  Fatuh Hidayatullah
+                </span>
+              </p>
             </div>
           </div>
 
